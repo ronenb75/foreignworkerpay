@@ -273,9 +273,10 @@
                                 <div v-if="monthData.holidaysInMonth.length > 0" class="mb-3">
                                     <label class="form-label small fw-bold text-warning">Holidays in this Month:</label>
                                     <div v-for="h in monthData.holidaysInMonth" class="form-check">
-                                        <input class="form-check-input" type="checkbox" v-model="h.worked" @change="runCalc">
+                                        <input class="form-check-input" type="checkbox" v-model="h.worked" :disabled="h.onRestDay" @change="runCalc">
                                         <label class="form-check-label small">
                                             Worker WORKED on {{ h.name }} ({{ h.date }})?
+                                            <span v-if="h.onRestDay" class="text-muted fst-italic ms-1">(Falls on Rest Day)</span>
                                         </label>
                                     </div>
                                 </div>
@@ -344,8 +345,15 @@
                                         </tr>
                                         
                                         <tr v-for="h in monthData.holidaysInMonth" :key="h.name" class="text-primary small">
-                                            <td>Holiday: {{ h.name }} <span v-if="h.worked">(Worked)</span></td>
-                                            <td class="text-end money">{{ h.worked ? formatMoney(Math.max(0, monthData.rates.freeDayPay - (monthData.baseSalary / monthData.rates.dailyDivisor))) + ' (Diff)' : 'Paid (Regular)' }}</td>
+                                            <td>
+                                                Holiday: {{ h.name }} 
+                                                <span v-if="h.onRestDay">(Falls on Rest Day)</span>
+                                                <span v-else-if="h.worked">(Worked)</span>
+                                            </td>
+                                            <td class="text-end money">
+                                                <span v-if="h.onRestDay">0.00</span>
+                                                <span v-else>{{ h.worked ? formatMoney(Math.max(0, monthData.rates.freeDayPay - (monthData.baseSalary / monthData.rates.dailyDivisor))) + ' (Diff)' : 'Paid (Regular)' }}</span>
+                                            </td>
                                         </tr>
 
                                         <tr v-if="monthData.sickPay > 0">
@@ -906,7 +914,6 @@ const app = createApp({
             const startM = new Date(cfg.startDate).getMonth() + 1;
             const startD = new Date(cfg.startDate).getDate();
             
-            // NEW: Updated logic for accrual scaling
             let accrualFactor = 1.0;
 
             if (year === startY && month === startM && startD > 1) { 
@@ -921,25 +928,29 @@ const app = createApp({
                 workDaysInMonth = actualWorkDays;
                 baseSalaryForMonth = actualWorkDays * dailyRate;
                 
-                // NEW: Calculate accrual factor based on proportional salary
                 accrualFactor = baseSalaryForMonth / cfg.baseSalary;
             }
 
-            // --- Rest Days Logic ---
+            // --- Rest Days Logic (FIXED: Timezone safe date) ---
             let restDaysList = [];
             for (let d = 1; d <= daysInMonth; d++) {
-                let date = new Date(year, month - 1, d);
-                if (date >= new Date(cfg.startDate)) {
-                    if (date.getDay() === cfg.freeDayIndex) {
+                // Ensure date is created in local time without UTC shifts
+                const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                const dateObj = new Date(year, month - 1, d);
+                
+                // Rest days only count if after employment start
+                if (dateObj >= new Date(cfg.startDate)) {
+                    if (dateObj.getDay() === cfg.freeDayIndex) {
                         restDaysList.push({
-                            date: date.toISOString().slice(0, 10),
-                            displayDate: date.toLocaleString('default', { month: 'short', day: 'numeric' }),
+                            date: dateStr,
+                            displayDate: dateObj.toLocaleString('default', { month: 'short', day: 'numeric' }),
                             worked: false 
                         });
                     }
                 }
             }
             
+            // Map existing checked state
             if (this.monthData && this.monthData.restDaysList) {
                 restDaysList.forEach(rd => {
                     const existing = this.monthData.restDaysList.find(e => e.date === rd.date);
@@ -958,10 +969,21 @@ const app = createApp({
                 return hDate.getMonth() + 1 === month && hDate >= new Date(cfg.startDate);
             }).map(h => ({ ...h, worked: false }));
 
+            // DETECT OVERLAP: Rest Day + Holiday (Logic Update: Check Day Index)
+            holidaysInMonth.forEach(h => {
+                const hDate = new Date(h.date);
+                // If it falls on the free day index, disable it completely
+                h.onRestDay = (hDate.getDay() === cfg.freeDayIndex);
+                if(h.onRestDay) h.worked = false; 
+            });
+
+            // Restore state (only if not disabled)
             if (this.monthData && this.monthData.holidaysInMonth) {
                 holidaysInMonth.forEach(h => {
                     const existing = this.monthData.holidaysInMonth.find(e => e.name === h.name);
-                    if (existing) h.worked = existing.worked;
+                    if (existing) {
+                        if(!h.onRestDay) h.worked = existing.worked;
+                    }
                 });
             }
 
@@ -987,7 +1009,8 @@ const app = createApp({
             
             let holidayPayTotal = 0;
             holidaysInMonth.forEach(h => {
-                if (h.worked) {
+                // If NOT on rest day and worked, pay diff
+                if (h.worked && !h.onRestDay) {
                      const hDate = new Date(h.date);
                      const isRestDay = hDate.getDay() === cfg.freeDayIndex;
                      if (!isRestDay) {
@@ -1001,7 +1024,7 @@ const app = createApp({
 
             // --- Benefits Pro-Rata Logic ---
             const eligDate = new Date(cfg.startDate);
-            eligDate.setMonth(eligDate.getMonth() + 6); // Exact date 6 months later
+            eligDate.setMonth(eligDate.getMonth() + 6); 
             
             const monthStart = new Date(year, month - 1, 1);
             const monthEnd = new Date(year, month, 0);
@@ -1032,7 +1055,6 @@ const app = createApp({
             if (y >= 12) leaveYearly = 23;
             if (y >= 13) leaveYearly = 24;
             
-            // NEW: Apply Accrual Factor to monthly entitlements
             const leaveMonthlyAccrual = (leaveYearly / 12) * accrualFactor;
             
             let havraaYearly = 5;
@@ -1042,7 +1064,6 @@ const app = createApp({
             if (y >= 16) havraaYearly = 9;
             if (y >= 20) havraaYearly = 10;
             
-            // NEW: Apply Accrual Factor to Havra'a (if eligible, though usually accrues after year 1)
             const havraaMonthlyAccrual = havraaEligible ? ((havraaYearly / 12) * accrualFactor) : 0;
 
             const salaryForPension = Math.max(0, baseSalaryForMonth - sickDeduction + sickPay); 
@@ -1082,7 +1103,7 @@ const app = createApp({
                 
                 pensionEligible,
                 pensionFactor,
-                accrualFactor, // For reference
+                accrualFactor, 
                 benefits: {
                     bituach: (grossPay * cfg.pctBituach / 100),
                     pensionBase: (salaryForPension * cfg.pctPensionBase / 100) * pensionFactor,
@@ -1091,7 +1112,7 @@ const app = createApp({
                 accruals: {
                     leave: leaveMonthlyAccrual,
                     havraa: havraaMonthlyAccrual,
-                    sick: 1.5 * accrualFactor // NEW: Partial sick accrual
+                    sick: 1.5 * accrualFactor 
                 },
                 usage: {
                     leaveIncidents: JSON.parse(JSON.stringify(this.ui.leaveIncidents)),
@@ -1265,9 +1286,18 @@ const app = createApp({
 
             data.holidaysInMonth.forEach(h => {
                 const desc = `Holiday: ${h.name}`;
-                const note = h.worked ? 'Worked (Extra Pay)' : 'Paid (Regular)';
-                const diff = Math.max(0, data.rates.freeDayPay - (data.baseSalary / data.rates.dailyDivisor));
-                const amt = h.worked ? this.formatMoney(diff) + ' (Diff)' : '0.00';
+                // PDF Detail for overlapping holiday
+                let note = h.worked ? 'Worked (Extra Pay)' : 'Paid (Regular)';
+                if (h.onRestDay) note = 'Falls on Rest Day';
+                
+                let amt = '0.00';
+                if (!h.onRestDay && h.worked) {
+                    const diff = Math.max(0, data.rates.freeDayPay - (data.baseSalary / data.rates.dailyDivisor));
+                    amt = this.formatMoney(diff) + ' (Diff)';
+                } else if (h.onRestDay) {
+                    amt = '0.00';
+                }
+                
                 rows.push([desc, note, amt]);
             });
             
