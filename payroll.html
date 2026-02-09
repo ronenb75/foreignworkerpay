@@ -1,0 +1,1533 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Foreign Worker Payroll System (Israel)</title>
+    
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <style>
+        :root {
+            --primary-color: #2c3e50;
+            --accent-color: #3498db;
+        }
+        body { background-color: #f8f9fa; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .navbar { background-color: var(--primary-color); }
+        .card { border: none; box-shadow: 0 2px 10px rgba(0,0,0,0.05); margin-bottom: 20px; }
+        .card-header { background-color: #fff; border-bottom: 2px solid #eee; font-weight: 600; color: var(--primary-color); }
+        .btn-primary { background-color: var(--accent-color); border-color: var(--accent-color); }
+        .text-accent { color: var(--accent-color); }
+        .status-dot { height: 10px; width: 10px; border-radius: 50%; display: inline-block; margin-right: 5px; }
+        .status-dot.unsaved { background-color: #dc3545; box-shadow: 0 0 5px #dc3545; }
+        .status-dot.saved { background-color: #198754; }
+        .money { font-family: 'Courier New', Courier, monospace; font-weight: bold; }
+        
+        /* Modal Overlay */
+        .modal-overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.5); z-index: 1050; display: flex; align-items: center; justify-content: center;
+        }
+        .modal-content-custom {
+            background: white; width: 500px; max-width: 90%; border-radius: 8px; padding: 20px; box-shadow: 0 5px 15px rgba(0,0,0,0.3);
+        }
+
+        /* Utility for printing */
+        @media print {
+            .no-print { display: none !important; }
+            .card { box-shadow: none; border: 1px solid #ddd; }
+        }
+
+        /* Hide Vue until loaded */
+        [v-cloak] { display: none; }
+    </style>
+</head>
+<body>
+
+<div id="app" v-cloak>
+    <nav class="navbar navbar-expand-lg navbar-dark bg-dark mb-4 no-print">
+        <div class="container">
+            <a class="navbar-brand" href="#"><i class="fas fa-passport me-2"></i>Worker Payroll</a>
+            <div class="d-flex align-items-center text-light">
+                <span class="me-3 small">
+                    <span class="status-dot" :class="isDirty ? 'unsaved' : 'saved'"></span>
+                    {{ isDirty ? 'Unsaved Changes' : 'All Saved' }}
+                </span>
+                <button class="btn btn-outline-light btn-sm me-2" @click="saveDB">
+                    <i class="fas fa-download me-1"></i> Save DB
+                </button>
+                <label class="btn btn-outline-light btn-sm mb-0">
+                    <i class="fas fa-upload me-1"></i> Load DB
+                    <input type="file" hidden @change="loadDB" accept=".json">
+                </label>
+            </div>
+        </div>
+    </nav>
+
+    <div class="container">
+        <ul class="nav nav-pills mb-3 no-print" id="mainTab" role="tablist">
+            <li class="nav-item">
+                <button class="nav-link" :class="{active: currentTab === 'setup'}" @click="currentTab = 'setup'">
+                    <i class="fas fa-cog me-2"></i>Settings
+                </button>
+            </li>
+            <li class="nav-item">
+                <button class="nav-link" :class="{active: currentTab === 'calc'}" @click="switchTab('calc')" :disabled="!isSetupValid">
+                    <i class="fas fa-calculator me-2"></i>Monthly Calculator
+                </button>
+            </li>
+            <li class="nav-item">
+                <button class="nav-link" :class="{active: currentTab === 'history'}" @click="currentTab = 'history'">
+                    <i class="fas fa-history me-2"></i>History & Dashboard
+                </button>
+            </li>
+            <li class="nav-item">
+                <button class="nav-link" :class="{active: currentTab === 'bituach'}" @click="currentTab = 'bituach'">
+                    <i class="fas fa-hand-holding-usd me-2"></i>Bituach Leumi
+                </button>
+            </li>
+            <li class="nav-item ms-auto">
+                 <button class="btn btn-danger btn-sm" @click="currentTab = 'end_employment'" :disabled="db.history.length === 0">
+                    <i class="fas fa-door-open me-2"></i>End Employment
+                </button>
+            </li>
+        </ul>
+
+        <div v-if="currentTab === 'setup'">
+            <div class="row">
+                <div class="col-md-6">
+                    <div class="card h-100">
+                        <div class="card-header">Worker Details</div>
+                        <div class="card-body">
+                            <div class="mb-3">
+                                <label class="form-label">Full Name</label>
+                                <input type="text" class="form-control" v-model="db.config.workerName" @input="markDirty">
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label">Start Date</label>
+                                <input type="date" class="form-control" v-model="db.config.startDate" @input="markDirty">
+                            </div>
+                            <div class="row">
+                                <div class="col-6 mb-3">
+                                    <label class="form-label">Base Salary (Monthly)</label>
+                                    <input type="number" class="form-control" v-model.number="db.config.baseSalary" @input="markDirty">
+                                </div>
+                                <div class="col-6 mb-3">
+                                    <label class="form-label">Free Day Pay</label>
+                                    <input type="number" class="form-control" v-model.number="db.config.freeDayPay" @input="markDirty">
+                                </div>
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label">Weekly Free Day</label>
+                                <select class="form-select" v-model.number="db.config.freeDayIndex" @change="markDirty">
+                                    <option value="5">Friday</option>
+                                    <option value="6">Saturday (Default)</option>
+                                    <option value="0">Sunday</option>
+                                </select>
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label">Daily Divisor (for sick/leave value)</label>
+                                <input type="number" class="form-control" v-model.number="db.config.dailyDivisor" @input="markDirty">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="col-md-6">
+                    <div class="card h-100">
+                        <div class="card-header">Deductions & Benefits Rates</div>
+                        <div class="card-body">
+                            <h6 class="text-muted text-uppercase small ls-1">Monthly Deductions</h6>
+                            <div class="row g-2 mb-3">
+                                <div class="col-4">
+                                    <label class="small">Health</label>
+                                    <input type="number" class="form-control form-control-sm" v-model.number="db.config.deductHealth" @input="markDirty">
+                                </div>
+                                <div class="col-4">
+                                    <label class="small">Food</label>
+                                    <input type="number" class="form-control form-control-sm" v-model.number="db.config.deductFood" @input="markDirty">
+                                </div>
+                                <div class="col-4">
+                                    <label class="small">Accom.</label>
+                                    <input type="number" class="form-control form-control-sm" v-model.number="db.config.deductAccom" @input="markDirty">
+                                </div>
+                            </div>
+
+                            <h6 class="text-muted text-uppercase small ls-1 mt-4">Benefits %</h6>
+                            <div class="row g-2">
+                                <div class="col-6 mb-2">
+                                    <label class="small">Bituach Leumi %</label>
+                                    <input type="number" step="0.01" class="form-control form-control-sm" v-model.number="db.config.pctBituach" @input="markDirty">
+                                </div>
+                                <div class="col-6 mb-2">
+                                    <label class="small">Havra'a Rate (Daily)</label>
+                                    <input type="number" class="form-control form-control-sm" v-model.number="db.config.rateHavraa" @input="markDirty">
+                                </div>
+                                <div class="col-4">
+                                    <label class="small">Pension Base %</label>
+                                    <input type="number" step="0.01" class="form-control form-control-sm" v-model.number="db.config.pctPensionBase" @input="markDirty">
+                                </div>
+                                <div class="col-4">
+                                    <label class="small">Severance %</label>
+                                    <input type="number" step="0.01" class="form-control form-control-sm" v-model.number="db.config.pctPensionSeverance" @input="markDirty">
+                                </div>
+                                <div class="col-4">
+                                    <label class="small">Fired Sev. %</label>
+                                    <input type="number" step="0.01" class="form-control form-control-sm" v-model.number="db.config.pctPensionSeveranceFired" @input="markDirty">
+                                </div>
+                            </div>
+                            
+                            <hr class="my-3">
+                            <div class="row">
+                                <div class="col-md-6">
+                                    <label class="small fw-bold">Bituach Leumi Start Month</label>
+                                    <select class="form-select form-select-sm" v-model.number="db.config.blStartMonth" @change="markDirty">
+                                        <option value="1">January (Standard)</option>
+                                        <option value="4">April</option>
+                                        <option value="7">July</option>
+                                        <option value="10">October</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card mt-3">
+                <div class="card-header bg-warning text-dark d-flex justify-content-between align-items-center">
+                    <span><i class="fas fa-calendar-alt me-2"></i>Holiday Manager</span>
+                    <select class="form-select form-select-sm w-auto" v-model="selectedHolidayYear" @change="ensureHolidayYear">
+                        <option v-for="y in availableYears" :value="y">{{ y }}</option>
+                    </select>
+                </div>
+                <div class="card-body">
+                    <div class="d-flex justify-content-between mb-3">
+                        <h6 class="text-muted">Manage 9 Holidays for {{ selectedHolidayYear }}</h6>
+                        <button class="btn btn-sm btn-outline-dark" @click="copyHolidaysFromPrevYear">
+                            <i class="fas fa-copy me-1"></i> Copy from {{ selectedHolidayYear - 1 }}
+                        </button>
+                    </div>
+                    
+                    <div class="alert alert-warning small" v-if="!currentYearHolidaysFilled">
+                        Please define all 9 dates for {{ selectedHolidayYear }} before calculating payslips for this year.
+                    </div>
+
+                    <div class="row">
+                        <div class="col-md-4 mb-2" v-for="(h, idx) in db.config.holidayYears[selectedHolidayYear]" :key="idx">
+                            <div class="input-group input-group-sm">
+                                <span class="input-group-text">{{ idx + 1 }}</span>
+                                <input type="text" class="form-control" placeholder="Name" v-model="h.name" @input="markDirty">
+                                <input type="date" class="form-control" v-model="h.date" @input="markDirty">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div v-if="currentTab === 'calc'">
+            <div class="row">
+                <div class="col-lg-4">
+                    <div class="card">
+                        <div class="card-header bg-primary text-white">Month Selection</div>
+                        <div class="card-body">
+                            <label class="form-label">Calculate for:</label>
+                            <div class="input-group mb-3">
+                                <input type="month" class="form-control form-control-lg" v-model="calcMonth" @change="initMonthCalc">
+                                <button class="btn btn-primary" @click="initMonthCalc" :disabled="!isSetupValid">
+                                    <i class="fas fa-sync-alt"></i> Run
+                                </button>
+                            </div>
+                            
+                            <div v-if="!isSetupValid" class="alert alert-danger small">
+                                <strong>Setup Incomplete:</strong> Please ensure holidays are defined for the selected year and worker details are filled.
+                            </div>
+
+                            <div v-if="monthData">
+                                <div class="alert alert-secondary py-2 small">
+                                    <div class="d-flex justify-content-between align-items-center">
+                                        <span>Employment Month: <strong>#{{ monthData.employmentMonthNum }}</strong></span>
+                                        <span class="badge" :class="monthData.pensionEligible ? 'bg-success':'bg-secondary'">
+                                            {{ monthData.pensionEligible ? 'Pension Eligible' : 'Wait Period' }}
+                                        </span>
+                                    </div>
+                                    <div v-if="monthData.isPartial" class="mt-1 text-danger fw-bold">
+                                        <i class="fas fa-exclamation-circle"></i> Partial First Month ({{ monthData.workDaysInMonth }} days)
+                                    </div>
+                                </div>
+
+                                <h6 class="border-bottom pb-2">Rest Days & Holidays</h6>
+                                
+                                <div class="mb-3">
+                                    <label class="form-label small fw-bold text-primary">Rest Days Worked (Select if Worked)</label>
+                                    <div v-for="rd in monthData.restDaysList" :key="rd.date" class="form-check">
+                                        <input class="form-check-input" type="checkbox" v-model="rd.worked" @change="runCalc">
+                                        <label class="form-check-label small">
+                                            {{ rd.displayDate }}
+                                        </label>
+                                    </div>
+                                </div>
+
+                                <div v-if="monthData.holidaysInMonth.length > 0" class="mb-3">
+                                    <label class="form-label small fw-bold text-warning">Holidays in this Month:</label>
+                                    <div v-for="h in monthData.holidaysInMonth" class="form-check">
+                                        <input class="form-check-input" type="checkbox" v-model="h.worked" @change="runCalc">
+                                        <label class="form-check-label small">
+                                            Worker WORKED on {{ h.name }} ({{ h.date }})?
+                                        </label>
+                                    </div>
+                                </div>
+
+                                <h6 class="border-bottom pb-2 mt-4">Record Absence & Leave</h6>
+                                
+                                <div class="mb-3">
+                                    <label class="form-label small fw-bold text-danger">Sick Leave Taken</label>
+                                    <div class="input-group input-group-sm mb-1" v-for="(sick, idx) in ui.sickIncidents" :key="'sick'+idx">
+                                        <input type="date" class="form-control" v-model="sick.date">
+                                        <input type="number" class="form-control" v-model.number="sick.days" min="1" placeholder="Days">
+                                        <button class="btn btn-outline-danger" @click="ui.sickIncidents.splice(idx, 1); runCalc()"><i class="fas fa-times"></i></button>
+                                    </div>
+                                    <button class="btn btn-sm btn-outline-danger w-100" @click="addSickIncident">+ Add Sick Dates</button>
+                                </div>
+
+                                <div class="mb-3">
+                                    <label class="form-label small fw-bold text-success">Annual Leave Taken</label>
+                                    <div class="input-group input-group-sm mb-1" v-for="(leave, idx) in ui.leaveIncidents" :key="'leave'+idx">
+                                        <input type="date" class="form-control" v-model="leave.date">
+                                        <input type="number" class="form-control" v-model.number="leave.days" min="0.5" step="0.5" placeholder="Days">
+                                        <button class="btn btn-outline-danger" @click="ui.leaveIncidents.splice(idx, 1); runCalc()"><i class="fas fa-times"></i></button>
+                                    </div>
+                                    <button class="btn btn-sm btn-outline-success w-100" @click="addLeaveIncident">+ Add Leave Dates</button>
+                                </div>
+
+                                <div class="d-grid gap-2 mt-4">
+                                    <button class="btn btn-success" @click="saveMonth">
+                                        <i class="fas fa-save me-2"></i>{{ monthExists ? 'Update & Save' : 'Confirm & Save' }}
+                                    </button>
+                                    <button class="btn btn-outline-dark" @click="generatePDF(monthData)">
+                                        <i class="fas fa-file-pdf me-2"></i>Open Payslip PDF
+                                    </button>
+                                </div>
+                                <div v-if="monthExists" class="text-warning small text-center mt-2">
+                                    <i class="fas fa-exclamation-triangle"></i> Month already exists. Saving will update history.
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="col-lg-8" v-if="monthData">
+                    <div class="card">
+                        <div class="card-header d-flex justify-content-between">
+                            <span>Payslip Preview</span>
+                            <span>{{ formatMonth(calcMonth) }}</span>
+                        </div>
+                        <div class="card-body">
+                            <div class="row">
+                                <div class="col-md-6 border-end">
+                                    <h6 class="text-success">Payments</h6>
+                                    <table class="table table-sm table-borderless">
+                                        <tr>
+                                            <td>Base Salary <span v-if="monthData.isPartial" class="badge bg-warning text-dark">Partial ({{(monthData.accrualFactor*100).toFixed(0)}}%)</span></td>
+                                            <td class="text-end money">{{ formatMoney(monthData.baseSalary) }}</td>
+                                        </tr>
+                                        <tr>
+                                            <td>
+                                                Rest Days ({{ monthData.restDaysWorkedCount }})<br>
+                                                <small class="text-muted" style="font-size:0.75em">
+                                                    {{ monthData.restDaysList.filter(d => d.worked).map(d => d.displayDate).join(', ') }}
+                                                </small>
+                                            </td>
+                                            <td class="text-end money">{{ formatMoney(monthData.restDayTotal) }}</td>
+                                        </tr>
+                                        
+                                        <tr v-for="h in monthData.holidaysInMonth" :key="h.name" class="text-primary small">
+                                            <td>Holiday: {{ h.name }} <span v-if="h.worked">(Worked)</span></td>
+                                            <td class="text-end money">{{ h.worked ? formatMoney(Math.max(0, monthData.rates.freeDayPay - (monthData.baseSalary / monthData.rates.dailyDivisor))) + ' (Diff)' : 'Paid (Regular)' }}</td>
+                                        </tr>
+
+                                        <tr v-if="monthData.sickPay > 0">
+                                            <td>Sick Pay (Partial)</td>
+                                            <td class="text-end money">{{ formatMoney(monthData.sickPay) }}</td>
+                                        </tr>
+                                        <tr class="border-top fw-bold">
+                                            <td>Total Gross</td>
+                                            <td class="text-end money">{{ formatMoney(monthData.grossPay) }}</td>
+                                        </tr>
+                                    </table>
+                                </div>
+
+                                <div class="col-md-6">
+                                    <h6 class="text-danger">Deductions</h6>
+                                    <table class="table table-sm table-borderless">
+                                        <tr>
+                                            <td>Health Ins.</td>
+                                            <td class="text-end money text-danger">-{{ formatMoney(monthData.deductions.health) }}</td>
+                                        </tr>
+                                        <tr>
+                                            <td>Food</td>
+                                            <td class="text-end money text-danger">-{{ formatMoney(monthData.deductions.food) }}</td>
+                                        </tr>
+                                        <tr>
+                                            <td>Accommodation</td>
+                                            <td class="text-end money text-danger">-{{ formatMoney(monthData.deductions.accom) }}</td>
+                                        </tr>
+                                        <tr v-if="monthData.leaveDeduction > 0">
+                                            <td>Unpaid Leave / Sick</td>
+                                            <td class="text-end money text-danger">-{{ formatMoney(monthData.leaveDeduction) }}</td>
+                                        </tr>
+                                        <tr class="border-top fw-bold">
+                                            <td>Total Deductions</td>
+                                            <td class="text-end money text-danger">-{{ formatMoney(monthData.totalDeductions) }}</td>
+                                        </tr>
+                                    </table>
+                                </div>
+                            </div>
+
+                            <div class="alert alert-success mt-3 text-center">
+                                <span class="h5">Net Payable: </span>
+                                <span class="h3 fw-bold money">₪{{ formatMoney(monthData.netPay) }}</span>
+                            </div>
+
+                            <hr>
+                            <h6 class="text-muted">Employer Savings (Set Aside)</h6>
+                            <div class="row small text-secondary">
+                                <div class="col-4">
+                                    Bituach Leumi<br>
+                                    <span class="money text-dark">{{ formatMoney(monthData.benefits.bituach) }}</span>
+                                </div>
+                                <div class="col-4">
+                                    Pension Fund <span v-if="monthData.pensionFactor < 1 && monthData.pensionFactor > 0" class="badge bg-info" style="font-size:0.7em">Prorated</span><br>
+                                    <span class="money" :class="monthData.pensionFactor > 0 ? 'text-dark' : 'text-muted text-decoration-line-through'">{{ formatMoney(monthData.benefits.pensionBase) }}</span>
+                                </div>
+                                <div class="col-4">
+                                    Severance Fund<br>
+                                    <span class="money" :class="monthData.pensionFactor > 0 ? 'text-dark' : 'text-muted text-decoration-line-through'">{{ formatMoney(monthData.benefits.severance) }}</span>
+                                </div>
+                            </div>
+
+                            <hr>
+                            <div class="row small text-muted">
+                                <div class="col-6">
+                                    <strong>Annual Leave</strong> <span v-if="monthData.isPartial" class="badge bg-warning text-dark" style="font-size:0.7em">Pro-Rata Accrual</span><br>
+                                    Opening: {{ monthData.tracking.leaveOpen.toFixed(2) }}<br>
+                                    Accrued: +{{ monthData.accruals.leave.toFixed(2) }}<br>
+                                    Taken: -{{ monthData.usage.leaveTakenTotal }}<br>
+                                    <strong>Closing: {{ monthData.tracking.leaveClose.toFixed(2) }}</strong>
+                                </div>
+                                <div class="col-6">
+                                    <strong>Sick Days</strong> <span v-if="monthData.isPartial" class="badge bg-warning text-dark" style="font-size:0.7em">Pro-Rata Accrual</span><br>
+                                    Opening: {{ monthData.tracking.sickOpen.toFixed(2) }}<br>
+                                    Accrued: +{{ monthData.accruals.sick.toFixed(2) }}<br>
+                                    Used: -{{ monthData.usage.sickTakenTotal }}<br>
+                                    <strong>Closing: {{ monthData.tracking.sickClose.toFixed(2) }}</strong>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div v-if="currentTab === 'bituach'">
+            <div class="card">
+                <div class="card-header bg-info text-white">
+                    <i class="fas fa-hand-holding-usd me-2"></i>Bituach Leumi Quarterly Calculator
+                </div>
+                <div class="card-body">
+                    <div class="row mb-4">
+                        <div class="col-md-3">
+                            <label class="form-label">Select Year</label>
+                            <select class="form-select" v-model="blYear">
+                                <option v-for="y in availableYears" :value="y">{{ y }}</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label">Select Quarter</label>
+                            <select class="form-select" v-model="blQuarter">
+                                <option value="1">Q1 (Months 1-3)</option>
+                                <option value="2">Q2 (Months 4-6)</option>
+                                <option value="3">Q3 (Months 7-9)</option>
+                                <option value="4">Q4 (Months 10-12)</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3 d-flex align-items-end">
+                            <div class="form-text text-muted mb-2">Percentage configured in settings ({{ db.config.pctBituach }}%)</div>
+                        </div>
+                    </div>
+
+                    <div v-if="blReportData" class="table-responsive">
+                        <table class="table table-bordered table-striped">
+                            <thead class="table-dark">
+                                <tr>
+                                    <th>Month</th>
+                                    <th class="text-end">Gross Pay (Basis)</th>
+                                    <th class="text-center">Status</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="m in blReportData.months" :key="m.name">
+                                    <td>{{ m.name }}</td>
+                                    <td class="text-end money">{{ formatMoney(m.gross) }}</td>
+                                    <td class="text-center">
+                                        <span v-if="m.found" class="badge bg-success">Calculated</span>
+                                        <span v-else class="badge bg-secondary">No Data</span>
+                                    </td>
+                                </tr>
+                                <tr class="fw-bold fs-5">
+                                    <td>TOTAL GROSS</td>
+                                    <td class="text-end money">{{ formatMoney(blReportData.totalGross) }}</td>
+                                    <td></td>
+                                </tr>
+                            </tbody>
+                        </table>
+
+                        <div class="alert alert-info text-center mt-3">
+                            <h4>Amount to Pay: <strong>{{ formatMoney(blReportData.toPay) }}</strong></h4>
+                            <p class="mb-0">{{ db.config.pctBituach }}% of Total Gross</p>
+                        </div>
+
+                        <div class="text-center">
+                            <button class="btn btn-outline-dark" @click="generateBituachPDF">
+                                <i class="fas fa-file-pdf me-2"></i> Download Quarterly Report
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div v-if="currentTab === 'history'">
+            <div class="row mb-4">
+                <div class="col-md-3">
+                    <div class="card bg-light text-center h-100">
+                        <div class="card-body">
+                            <h6 class="text-muted">Total Saved (Pension+Sev)</h6>
+                            <h3 class="text-primary money">{{ formatMoney(totals.pension + totals.severance) }}</h3>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-3">
+                    <div class="card bg-light text-center h-100">
+                        <div class="card-body">
+                            <h6 class="text-muted">Accumulated Leave Days</h6>
+                            <h3 class="text-success money">{{ totals.leaveDays.toFixed(2) }}</h3>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-3">
+                    <div class="card bg-light text-center h-100">
+                        <div class="card-body">
+                            <h6 class="text-muted">Accumulated Havra'a Days</h6>
+                            <h3 class="text-info money">{{ totals.havraaDays.toFixed(2) }}</h3>
+                        </div>
+                    </div>
+                </div>
+                 <div class="col-md-3">
+                    <div class="card bg-light text-center h-100">
+                        <div class="card-body">
+                            <h6 class="text-muted">Sick Days Remaining</h6>
+                            <h3 class="text-warning money">{{ totals.sickDays.toFixed(2) }}</h3>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">Monthly Payments History</div>
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-hover table-striped mb-0">
+                            <thead>
+                                <tr>
+                                    <th>Month</th>
+                                    <th>Base</th>
+                                    <th>Net Pay</th>
+                                    <th>Pension Fund</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="row in sortedHistory" :key="row.id">
+                                    <td>{{ formatMonth(row.month) }}</td>
+                                    <td>{{ formatMoney(row.baseSalary) }}</td>
+                                    <td class="fw-bold">{{ formatMoney(row.netPay) }}</td>
+                                    <td class="text-muted">{{ formatMoney(row.benefits.pensionBase) }}</td>
+                                    <td>
+                                        <button class="btn btn-sm btn-primary me-1" @click="editMonth(row)" title="Edit/Amend"><i class="fas fa-edit"></i> Edit</button>
+                                        <button class="btn btn-sm btn-outline-secondary me-1" @click="generatePDF(row)" title="Print"><i class="fas fa-print"></i></button>
+                                        <button class="btn btn-sm btn-outline-info me-1" v-if="row.changeLog && row.changeLog.length" @click="showLogs(row)" title="Logs"><i class="fas fa-list"></i></button>
+                                        <button class="btn btn-sm btn-outline-danger" @click="deleteMonth(row.month)" title="Delete"><i class="fas fa-trash"></i></button>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div v-if="currentTab === 'end_employment'">
+            <div class="card border-danger">
+                <div class="card-header bg-danger text-white">End of Employment Calculation</div>
+                <div class="card-body">
+                    <p>This will calculate the final payout including accumulated rights.</p>
+                    
+                    <div class="row mb-3">
+                        <div class="col-md-6">
+                            <label class="form-label">Termination Reason</label>
+                            <select class="form-select" v-model="terminationReason">
+                                <option value="resigned">Resigned (Standard Severance)</option>
+                                <option value="fired">Fired (Higher Severance)</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">Calculation Date</label>
+                            <input type="date" class="form-control" v-model="terminationDate">
+                        </div>
+                    </div>
+
+                    <div class="d-grid">
+                        <button class="btn btn-danger" @click="calcTermination">Calculate Final Amounts</button>
+                    </div>
+
+                    <div v-if="finalData" class="mt-4">
+                        <h4 class="border-bottom pb-2">Final Summary</h4>
+                        
+                        <div class="alert alert-light border">
+                            <strong>Total Seniority:</strong> {{ finalData.seniority.years }} Years, {{ finalData.seniority.months }} Months, {{ finalData.seniority.days }} Days
+                        </div>
+
+                        <table class="table">
+                            <tr>
+                                <td>Severance Pay ({{ terminationReason }})</td>
+                                <td class="text-end fw-bold">{{ formatMoney(finalData.severanceTotal) }}</td>
+                            </tr>
+                            <tr>
+                                <td>Pension Fund (Accumulated)</td>
+                                <td class="text-end fw-bold">{{ formatMoney(finalData.pensionTotal) }}</td>
+                            </tr>
+                            <tr>
+                                <td>Unused Leave Encashment ({{ finalData.leaveDays.toFixed(2) }} days)</td>
+                                <td class="text-end fw-bold">{{ formatMoney(finalData.leaveValue) }}</td>
+                            </tr>
+                            <tr>
+                                <td>Havra'a Encashment ({{ finalData.havraaDays.toFixed(2) }} days)</td>
+                                <td class="text-end fw-bold">{{ formatMoney(finalData.havraaValue) }}</td>
+                            </tr>
+                            <tr class="table-dark h4">
+                                <td>TOTAL FINAL PAYOUT</td>
+                                <td class="text-end">{{ formatMoney(finalData.grandTotal) }}</td>
+                            </tr>
+                        </table>
+                        <button class="btn btn-dark w-100" @click="generateFinalPDF">Open Detailed Report PDF</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <div v-if="showingLogs" class="modal-overlay" @click.self="showingLogs = null">
+        <div class="modal-content-custom">
+            <h5 class="border-bottom pb-2">Change Log: {{ formatMonth(showingLogs.month) }}</h5>
+            <ul class="list-group list-group-flush" style="max-height: 300px; overflow-y: auto;">
+                <li class="list-group-item small" v-for="log in showingLogs.changeLog" :key="log">{{ log }}</li>
+            </ul>
+            <div class="text-end mt-3">
+                <button class="btn btn-secondary btn-sm" @click="showingLogs = null">Close</button>
+            </div>
+        </div>
+    </div>
+
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/vue/3.3.4/vue.global.prod.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
+
+<script>
+/**
+ * DEFAULTS
+ */
+const DEFAULTS = {
+    workerName: "",
+    startDate: new Date().toISOString().slice(0, 10),
+    baseSalary: 5000,
+    freeDayPay: 300,
+    freeDayIndex: 6, // 0=Sun, 5=Fri, 6=Sat
+    dailyDivisor: 25, 
+    
+    deductHealth: 125,
+    deductFood: 200,
+    deductAccom: 300,
+
+    pctBituach: 2.0,
+    pctPensionBase: 6.5,
+    pctPensionSeverance: 6.0,
+    pctPensionSeveranceFired: 8.33,
+    
+    rateHavraa: 418,
+    maxSickDays: 90,
+    
+    blStartMonth: 1 // Start of Q1 (January)
+};
+
+const { createApp } = Vue;
+
+const app = createApp({
+    data() {
+        return {
+            currentTab: 'setup',
+            isDirty: false,
+            calcMonth: new Date().toISOString().slice(0, 7), 
+            monthData: null,
+            
+            selectedHolidayYear: new Date().getFullYear(),
+            
+            blYear: new Date().getFullYear(),
+            blQuarter: 1,
+
+            ui: {
+                sickIncidents: [],
+                leaveIncidents: []
+            },
+
+            terminationReason: 'resigned',
+            terminationDate: new Date().toISOString().slice(0, 10),
+            finalData: null,
+            showingLogs: null,
+
+            db: {
+                config: {
+                    ...DEFAULTS,
+                    // Holidays keyed by year { 2024: [], 2025: [] }
+                    holidayYears: {
+                        [new Date().getFullYear()]: Array(9).fill().map(() => ({ name: '', date: '' }))
+                    }
+                },
+                history: []
+            }
+        }
+    },
+    computed: {
+        availableYears() {
+            const currentYear = new Date().getFullYear();
+            const startYear = 2024;
+            const endYear = currentYear + 3;
+            const years = [];
+            for (let y = startYear; y <= endYear; y++) {
+                years.push(y);
+            }
+            return years;
+        },
+        currentYearHolidaysFilled() {
+            const hList = this.db.config.holidayYears[this.selectedHolidayYear];
+            if (!hList) return false;
+            return hList.every(h => h.name && h.date);
+        },
+        isSetupValid() {
+            if (!this.db.config.workerName) return false;
+            if (!this.calcMonth) return false;
+            
+            const y = parseInt(this.calcMonth.split('-')[0]);
+            const hList = this.db.config.holidayYears[y];
+            if (!hList) return false;
+            return hList.every(h => h.name && h.date);
+        },
+        sortedHistory() {
+            return [...this.db.history].sort((a, b) => b.month.localeCompare(a.month));
+        },
+        monthExists() {
+            return this.db.history.some(h => h.month === this.calcMonth);
+        },
+        totals() {
+            let p = 0, s = 0, l = 0, h = 0, sick = 0;
+            this.db.history.forEach(row => {
+                p += row.benefits.pensionBase;
+                s += row.benefits.severance; 
+                l += row.accruals.leave;
+                h += row.accruals.havraa;
+                sick += row.accruals.sick;
+            });
+            this.db.history.forEach(row => {
+                l -= row.usage.leaveTakenTotal;
+                sick -= row.usage.sickTakenTotal;
+            });
+            return {
+                pension: p,
+                severance: s,
+                leaveDays: l,
+                havraaDays: h,
+                sickDays: Math.min(sick, DEFAULTS.maxSickDays)
+            };
+        },
+        
+        blReportData() {
+            const q = parseInt(this.blQuarter);
+            const y = parseInt(this.blYear);
+            const startM = this.db.config.blStartMonth || 1;
+            const qStartMonthIndex = (q - 1) * 3;
+            
+            const monthsToFind = [];
+            for (let i = 0; i < 3; i++) {
+                let mNum = startM + qStartMonthIndex + i;
+                let targetY = y;
+                if(mNum > 12) {
+                    mNum -= 12;
+                    targetY++;
+                }
+                const mStr = `${targetY}-${String(mNum).padStart(2, '0')}`;
+                monthsToFind.push(mStr);
+            }
+            
+            let totalGross = 0;
+            const monthsData = monthsToFind.map(mStr => {
+                const record = this.db.history.find(h => h.month === mStr);
+                const gross = record ? record.grossPay : 0;
+                totalGross += gross;
+                const dateObj = new Date(mStr + '-01');
+                const name = dateObj.toLocaleString('default', { month: 'long', year: 'numeric' });
+                return {
+                    name: name,
+                    gross: gross,
+                    found: !!record
+                };
+            });
+            
+            return {
+                months: monthsData,
+                totalGross: totalGross,
+                toPay: totalGross * (this.db.config.pctBituach / 100)
+            };
+        }
+    },
+    mounted() {
+        window.onbeforeunload = (e) => {
+            if (this.isDirty) {
+                e.preventDefault();
+                e.returnValue = '';
+            }
+        };
+        this.ensureHolidayYear();
+    },
+    methods: {
+        switchTab(tab) {
+            this.currentTab = tab;
+            if (tab === 'calc' && this.isSetupValid) {
+                this.initMonthCalc();
+            }
+        },
+        markDirty() {
+            this.isDirty = true;
+        },
+        formatMoney(n) {
+            return n ? n.toLocaleString('en-IL', {minimumFractionDigits: 2, maximumFractionDigits: 2}) : "0.00";
+        },
+        formatMonth(ym) {
+            if (!ym) return '';
+            const [y, m] = ym.split('-');
+            return new Date(y, m-1, 1).toLocaleString('default', { month: 'long', year: 'numeric' });
+        },
+
+        ensureHolidayYear() {
+            if (!this.db.config.holidayYears[this.selectedHolidayYear]) {
+                this.db.config.holidayYears[this.selectedHolidayYear] = Array(9).fill().map(() => ({ name: '', date: '' }));
+            }
+        },
+        copyHolidaysFromPrevYear() {
+            const prev = this.selectedHolidayYear - 1;
+            const prevList = this.db.config.holidayYears[prev];
+            
+            if (!prevList || prevList.length === 0) {
+                alert(`No holidays found for year ${prev}`);
+                return;
+            }
+            
+            this.db.config.holidayYears[this.selectedHolidayYear] = prevList.map(h => {
+                let newDate = '';
+                if(h.date) {
+                    const d = new Date(h.date);
+                    d.setFullYear(d.getFullYear() + 1);
+                    newDate = d.toISOString().slice(0, 10);
+                }
+                return { name: h.name, date: newDate };
+            });
+            this.markDirty();
+        },
+
+        initMonthCalc() {
+            this.monthData = null;
+            this.ui.sickIncidents = [];
+            this.ui.leaveIncidents = [];
+            this.runCalc();
+        },
+        addSickIncident() {
+            this.ui.sickIncidents.push({ date: this.calcMonth + '-01', days: 1 });
+            this.runCalc();
+        },
+        addLeaveIncident() {
+            this.ui.leaveIncidents.push({ date: this.calcMonth + '-01', days: 1 });
+            this.runCalc();
+        },
+
+        getTotalsUntil(targetMonthStr) {
+             let l = 0, sick = 0;
+             const history = [...this.db.history].sort((a,b) => a.month.localeCompare(b.month));
+             
+             for (let row of history) {
+                 if (row.month >= targetMonthStr) break; 
+                 l += (row.accruals.leave - row.usage.leaveTakenTotal);
+                 sick += (row.accruals.sick - row.usage.sickTakenTotal);
+             }
+             return { leave: l, sick: Math.min(sick, DEFAULTS.maxSickDays) };
+        },
+
+        runCalc() {
+            if (!this.calcMonth || !this.isSetupValid) return;
+
+            const [year, month] = this.calcMonth.split('-').map(Number);
+            const cfg = this.db.config;
+            const daysInMonth = new Date(year, month, 0).getDate();
+            const dailyRate = cfg.baseSalary / cfg.dailyDivisor;
+            
+            // Tenure Calculation
+            const tenureMonths = ((new Date(this.calcMonth + '-01').getFullYear() - new Date(cfg.startDate).getFullYear()) * 12) + (new Date(this.calcMonth + '-01').getMonth() - new Date(cfg.startDate).getMonth());
+            const tenureYears = tenureMonths / 12;
+
+            // --- Partial Month Logic (Fixed: 1st is Full) ---
+            let isPartial = false;
+            let workDaysInMonth = daysInMonth; 
+            let baseSalaryForMonth = cfg.baseSalary;
+            
+            const startY = new Date(cfg.startDate).getFullYear();
+            const startM = new Date(cfg.startDate).getMonth() + 1;
+            const startD = new Date(cfg.startDate).getDate();
+            
+            // NEW: Updated logic for accrual scaling
+            let accrualFactor = 1.0;
+
+            if (year === startY && month === startM && startD > 1) { 
+                isPartial = true;
+                let actualWorkDays = 0;
+                for(let d = startD; d <= daysInMonth; d++) {
+                    let date = new Date(year, month - 1, d);
+                    if (date.getDay() !== cfg.freeDayIndex) {
+                        actualWorkDays++;
+                    }
+                }
+                workDaysInMonth = actualWorkDays;
+                baseSalaryForMonth = actualWorkDays * dailyRate;
+                
+                // NEW: Calculate accrual factor based on proportional salary
+                accrualFactor = baseSalaryForMonth / cfg.baseSalary;
+            }
+
+            // --- Rest Days Logic ---
+            let restDaysList = [];
+            for (let d = 1; d <= daysInMonth; d++) {
+                let date = new Date(year, month - 1, d);
+                if (date >= new Date(cfg.startDate)) {
+                    if (date.getDay() === cfg.freeDayIndex) {
+                        restDaysList.push({
+                            date: date.toISOString().slice(0, 10),
+                            displayDate: date.toLocaleString('default', { month: 'short', day: 'numeric' }),
+                            worked: false 
+                        });
+                    }
+                }
+            }
+            
+            if (this.monthData && this.monthData.restDaysList) {
+                restDaysList.forEach(rd => {
+                    const existing = this.monthData.restDaysList.find(e => e.date === rd.date);
+                    if (existing) rd.worked = existing.worked;
+                });
+            }
+            
+            const restDaysWorkedCount = restDaysList.filter(r => r.worked).length;
+            const restDayTotal = restDaysWorkedCount * cfg.freeDayPay;
+
+            // --- Holidays Logic ---
+            const yearHolidays = cfg.holidayYears[year] || [];
+            let holidaysInMonth = yearHolidays.filter(h => {
+                if(!h.date) return false;
+                const hDate = new Date(h.date);
+                return hDate.getMonth() + 1 === month && hDate >= new Date(cfg.startDate);
+            }).map(h => ({ ...h, worked: false }));
+
+            if (this.monthData && this.monthData.holidaysInMonth) {
+                holidaysInMonth.forEach(h => {
+                    const existing = this.monthData.holidaysInMonth.find(e => e.name === h.name);
+                    if (existing) h.worked = existing.worked;
+                });
+            }
+
+            let sickPay = 0;
+            let sickDaysUsedTotal = 0;
+            
+            this.ui.sickIncidents.forEach(inc => {
+                const d = inc.days || 0;
+                sickDaysUsedTotal += d;
+                let payDays = 0;
+                if (d > 1) payDays += 0.5; 
+                if (d > 2) payDays += 0.5; 
+                if (d > 3) payDays += (d - 3);
+                sickPay += (payDays * dailyRate);
+            });
+            
+            const sickDeduction = sickDaysUsedTotal * dailyRate; 
+            
+            let leaveDaysUsedTotal = 0;
+            this.ui.leaveIncidents.forEach(inc => {
+                leaveDaysUsedTotal += (inc.days || 0);
+            });
+            
+            let holidayPayTotal = 0;
+            holidaysInMonth.forEach(h => {
+                if (h.worked) {
+                     const hDate = new Date(h.date);
+                     const isRestDay = hDate.getDay() === cfg.freeDayIndex;
+                     if (!isRestDay) {
+                         const extraPay = Math.max(0, cfg.freeDayPay - dailyRate);
+                         holidayPayTotal += extraPay; 
+                     }
+                }
+            });
+
+            const grossPay = baseSalaryForMonth + restDayTotal + holidayPayTotal - sickDeduction + sickPay;
+
+            // --- Benefits Pro-Rata Logic ---
+            const eligDate = new Date(cfg.startDate);
+            eligDate.setMonth(eligDate.getMonth() + 6); // Exact date 6 months later
+            
+            const monthStart = new Date(year, month - 1, 1);
+            const monthEnd = new Date(year, month, 0);
+            
+            let pensionFactor = 0;
+            
+            if (monthStart >= eligDate) {
+                pensionFactor = 1;
+            } else if (monthEnd < eligDate) {
+                pensionFactor = 0;
+            } else {
+                const daysInM = monthEnd.getDate();
+                const daysElig = (monthEnd - eligDate) / (1000 * 60 * 60 * 24) + 1; // Inclusive
+                pensionFactor = Math.max(0, Math.min(1, daysElig / daysInM));
+            }
+            
+            const pensionEligible = pensionFactor > 0;
+            const havraaEligible = tenureMonths >= 12;
+            
+            let leaveYearly = 14;
+            const y = Math.floor(tenureMonths/12) + 1;
+            if (y >= 6) leaveYearly = 16;
+            if (y >= 7) leaveYearly = 18;
+            if (y >= 8) leaveYearly = 19;
+            if (y >= 9) leaveYearly = 20;
+            if (y >= 10) leaveYearly = 21;
+            if (y >= 11) leaveYearly = 22;
+            if (y >= 12) leaveYearly = 23;
+            if (y >= 13) leaveYearly = 24;
+            
+            // NEW: Apply Accrual Factor to monthly entitlements
+            const leaveMonthlyAccrual = (leaveYearly / 12) * accrualFactor;
+            
+            let havraaYearly = 5;
+            if (y >= 2) havraaYearly = 6;
+            if (y >= 4) havraaYearly = 7;
+            if (y >= 11) havraaYearly = 8;
+            if (y >= 16) havraaYearly = 9;
+            if (y >= 20) havraaYearly = 10;
+            
+            // NEW: Apply Accrual Factor to Havra'a (if eligible, though usually accrues after year 1)
+            const havraaMonthlyAccrual = havraaEligible ? ((havraaYearly / 12) * accrualFactor) : 0;
+
+            const salaryForPension = Math.max(0, baseSalaryForMonth - sickDeduction + sickPay); 
+            
+            const prevTotals = this.getTotalsUntil(this.calcMonth);
+            
+            let existingLogs = [];
+            if(this.monthData && this.monthData.changeLog) existingLogs = this.monthData.changeLog;
+
+            this.monthData = {
+                month: this.calcMonth,
+                isPartial,
+                workDaysInMonth,
+                tenureMonths,
+                employmentMonthNum: tenureMonths + 1,
+                baseSalary: baseSalaryForMonth,
+                rates: { ...cfg },
+                
+                restDaysList,
+                restDaysCount: restDaysList.length, 
+                restDaysWorkedCount, 
+                restDayTotal,
+                
+                holidaysInMonth,
+                holidayPayTotal,
+                sickPay,
+                
+                leaveDeduction: sickDeduction - sickPay, 
+                grossPay,
+                deductions: {
+                    health: cfg.deductHealth,
+                    food: cfg.deductFood,
+                    accom: cfg.deductAccom
+                },
+                totalDeductions: cfg.deductHealth + cfg.deductFood + cfg.deductAccom,
+                netPay: grossPay - (cfg.deductHealth + cfg.deductFood + cfg.deductAccom),
+                
+                pensionEligible,
+                pensionFactor,
+                accrualFactor, // For reference
+                benefits: {
+                    bituach: (grossPay * cfg.pctBituach / 100),
+                    pensionBase: (salaryForPension * cfg.pctPensionBase / 100) * pensionFactor,
+                    severance: (salaryForPension * cfg.pctPensionSeverance / 100) * pensionFactor
+                },
+                accruals: {
+                    leave: leaveMonthlyAccrual,
+                    havraa: havraaMonthlyAccrual,
+                    sick: 1.5 * accrualFactor // NEW: Partial sick accrual
+                },
+                usage: {
+                    leaveIncidents: JSON.parse(JSON.stringify(this.ui.leaveIncidents)),
+                    sickIncidents: JSON.parse(JSON.stringify(this.ui.sickIncidents)),
+                    leaveTakenTotal: leaveDaysUsedTotal,
+                    sickTakenTotal: sickDaysUsedTotal
+                },
+                tracking: {
+                    leaveOpen: prevTotals.leave,
+                    leaveClose: prevTotals.leave + leaveMonthlyAccrual - leaveDaysUsedTotal,
+                    sickOpen: prevTotals.sick,
+                    sickClose: Math.min(DEFAULTS.maxSickDays, prevTotals.sick + (1.5 * accrualFactor) - sickDaysUsedTotal)
+                },
+                changeLog: existingLogs
+            };
+        },
+
+        saveMonth() {
+            if (!this.monthData) return;
+            const idx = this.db.history.findIndex(r => r.month === this.monthData.month);
+            if (idx >= 0) {
+                const old = this.db.history[idx];
+                const msg = `Updated on ${new Date().toLocaleString()}: Net changed ${this.formatMoney(old.netPay)} -> ${this.formatMoney(this.monthData.netPay)}`;
+                if(!this.monthData.changeLog) this.monthData.changeLog = [];
+                this.monthData.changeLog.push(msg);
+                this.db.history[idx] = JSON.parse(JSON.stringify(this.monthData));
+            } else {
+                this.db.history.push(JSON.parse(JSON.stringify(this.monthData)));
+            }
+            this.markDirty();
+            this.currentTab = 'history';
+        },
+
+        editMonth(row) {
+            this.calcMonth = row.month;
+            this.ui.sickIncidents = row.usage.sickIncidents ? JSON.parse(JSON.stringify(row.usage.sickIncidents)) : [];
+            this.ui.leaveIncidents = row.usage.leaveIncidents ? JSON.parse(JSON.stringify(row.usage.leaveIncidents)) : [];
+            this.monthData = JSON.parse(JSON.stringify(row));
+            this.runCalc();
+            this.currentTab = 'calc';
+        },
+        
+        showLogs(row) {
+            this.showingLogs = row;
+        },
+
+        deleteMonth(monthStr) {
+            if(!confirm("Delete this month?")) return;
+            this.db.history = this.db.history.filter(r => r.month !== monthStr);
+            this.markDirty();
+        },
+
+        saveDB() {
+            const blob = new Blob([JSON.stringify(this.db)], {type: 'application/json'});
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `payroll_db_${this.db.config.workerName || 'worker'}_${new Date().toISOString().slice(0,10)}.json`;
+            a.click();
+            this.isDirty = false;
+        },
+        loadDB(e) {
+            const file = e.target.files[0];
+            if(!file) return;
+            const reader = new FileReader();
+            reader.onload = (evt) => {
+                try {
+                    this.db = JSON.parse(evt.target.result);
+                    if (this.db.config.holidays && Array.isArray(this.db.config.holidays)) {
+                        const y = new Date().getFullYear();
+                        this.db.config.holidayYears = { [y]: this.db.config.holidays };
+                        delete this.db.config.holidays;
+                    }
+                    this.isDirty = false;
+                    alert("Database loaded.");
+                } catch(err) {
+                    alert("Error parsing file.");
+                }
+            };
+            reader.readAsText(file);
+        },
+
+        calcTermination() {
+            let sevTotal = 0;
+            let pensionTotal = 0;
+            const isFired = this.terminationReason === 'fired';
+            const sevRate = isFired ? this.db.config.pctPensionSeveranceFired : this.db.config.pctPensionSeverance;
+
+            // PRECISE SENIORITY CALCULATION
+            const startDate = new Date(this.db.config.startDate);
+            const endDate = new Date(this.terminationDate);
+            
+            let years = endDate.getFullYear() - startDate.getFullYear();
+            let months = endDate.getMonth() - startDate.getMonth();
+            let days = endDate.getDate() - startDate.getDate();
+            
+            if (days < 0) {
+                months--;
+                const prevMonth = new Date(endDate.getFullYear(), endDate.getMonth(), 0);
+                days += prevMonth.getDate();
+            }
+            if (months < 0) {
+                years--;
+                months += 12;
+            }
+
+            this.db.history.forEach(m => {
+                 let salaryBasis = 0;
+                 if (m.benefits.pensionBase > 0) {
+                     const pFactor = m.pensionFactor !== undefined ? m.pensionFactor : 1;
+                     const effectiveRate = (m.rates.pctPensionBase/100) * pFactor;
+                     
+                     if (effectiveRate > 0) {
+                         salaryBasis = m.benefits.pensionBase / effectiveRate;
+                     }
+                 } else if (m.benefits.severance > 0) {
+                     const pFactor = m.pensionFactor !== undefined ? m.pensionFactor : 1;
+                     const effectiveRate = (m.rates.pctPensionSeverance/100) * pFactor;
+                     salaryBasis = m.benefits.severance / effectiveRate;
+                 } else {
+                     salaryBasis = 0; 
+                 }
+                 
+                 const pFactor = m.pensionFactor !== undefined ? m.pensionFactor : (m.pensionEligible ? 1 : 0);
+                 
+                 if(salaryBasis > 0) {
+                     sevTotal += (salaryBasis * sevRate / 100) * pFactor;
+                     pensionTotal += m.benefits.pensionBase;
+                 }
+            });
+            
+            const leaveBalance = this.totals.leaveDays;
+            const dailyRate = this.db.config.baseSalary / this.db.config.dailyDivisor;
+            const leaveValue = Math.max(0, leaveBalance * dailyRate);
+            
+            const havraaBalance = this.totals.havraaDays;
+            const havraaValue = Math.max(0, havraaBalance * this.db.config.rateHavraa);
+            
+            this.finalData = {
+                reason: this.terminationReason,
+                date: this.terminationDate,
+                seniority: { years, months, days }, // New field
+                severanceTotal: sevTotal,
+                pensionTotal: pensionTotal,
+                leaveDays: leaveBalance,
+                leaveValue: leaveValue,
+                havraaDays: havraaBalance,
+                havraaValue: havraaValue,
+                grandTotal: sevTotal + leaveValue + havraaValue 
+            };
+        },
+
+        generatePDF(data) {
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF();
+            
+            doc.setFontSize(18);
+            doc.text("Payslip / תלוש שכר", 105, 20, { align: "center" });
+            
+            doc.setFontSize(12);
+            doc.text(`Employee: ${this.db.config.workerName}`, 14, 35);
+            doc.text(`Period: ${this.formatMonth(data.month)}`, 14, 42);
+            doc.text(`Generated: ${new Date().toLocaleDateString()}`, 14, 49);
+
+            const rows = [
+                ['Base Salary', data.isPartial ? `Partial Month (${(data.accrualFactor*100).toFixed(0)}%)` : 'Monthly Fixed', this.formatMoney(data.baseSalary)],
+            ];
+            
+            const workedRestDays = data.restDaysList.filter(r => r.worked).map(r => r.displayDate).join(', ');
+            rows.push(['Rest Days Worked', workedRestDays || 'None', this.formatMoney(data.restDayTotal)]);
+
+            data.holidaysInMonth.forEach(h => {
+                const desc = `Holiday: ${h.name}`;
+                const note = h.worked ? 'Worked (Extra Pay)' : 'Paid (Regular)';
+                const diff = Math.max(0, data.rates.freeDayPay - (data.baseSalary / data.rates.dailyDivisor));
+                const amt = h.worked ? this.formatMoney(diff) + ' (Diff)' : '0.00';
+                rows.push([desc, note, amt]);
+            });
+            
+            if (data.usage.leaveIncidents) {
+                data.usage.leaveIncidents.forEach(l => {
+                    rows.push([`Annual Leave: ${l.date}`, `${l.days} days`, '0.00 (In Base)']);
+                });
+            }
+            
+            if (data.usage.sickIncidents) {
+                data.usage.sickIncidents.forEach(s => {
+                    rows.push([`Sick Leave: ${s.date}`, `${s.days} days`, 'See Net Deduction']);
+                });
+                if(data.sickPay > 0) {
+                     rows.push(['Sick Pay Reimbursement', 'Partial Pay Logic', this.formatMoney(data.sickPay)]);
+                }
+            }
+
+            if (data.leaveDeduction > 0) rows.push(['Unpaid Time Deduction', 'Sick/Unpaid', `-${this.formatMoney(data.leaveDeduction)}`]);
+
+            rows.push([{content: 'GROSS PAY', styles:{fontStyle:'bold'}}, '', {content: this.formatMoney(data.grossPay), styles:{fontStyle:'bold'}}]);
+            
+            rows.push(['Health Insurance', '', `-${this.formatMoney(data.deductions.health)}`]);
+            rows.push(['Food', '', `-${this.formatMoney(data.deductions.food)}`]);
+            rows.push(['Accommodation', '', `-${this.formatMoney(data.deductions.accom)}`]);
+            rows.push([{content: 'TOTAL DEDUCTIONS', styles:{textColor:[200,0,0]}}, '', `-${this.formatMoney(data.totalDeductions)}`]);
+            
+            rows.push([{content: 'NET TO PAY', styles:{fillColor:[220,255,220], fontSize:14}}, '', {content: this.formatMoney(data.netPay), styles:{fontSize:14}}]);
+
+            doc.autoTable({
+                startY: 55,
+                head: [['Description', 'Notes', 'Amount (NIS)']],
+                body: rows
+            });
+
+            const finalY = doc.lastAutoTable.finalY + 10;
+            doc.setFontSize(11);
+            doc.text("Leave & Sick Tracking", 14, finalY);
+
+            doc.autoTable({
+                startY: finalY + 5,
+                head: [['Type', 'Opening', 'Accrued', 'Taken', 'Closing']],
+                body: [
+                    ['Annual Leave', data.tracking.leaveOpen.toFixed(2), `+${data.accruals.leave.toFixed(2)}`, `-${data.usage.leaveTakenTotal}`, data.tracking.leaveClose.toFixed(2)],
+                    ['Sick Days', data.tracking.sickOpen.toFixed(2), `+${data.accruals.sick.toFixed(2)}`, `-${data.usage.sickTakenTotal}`, data.tracking.sickClose.toFixed(2)]
+                ],
+                theme: 'grid'
+            });
+            
+            window.open(doc.output('bloburl'), '_blank');
+        },
+
+        generateBituachPDF() {
+            if(!this.blReportData) return;
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF();
+
+            doc.setFontSize(18);
+            doc.text("Bituach Leumi Quarterly Report", 105, 20, { align: "center" });
+            
+            doc.setFontSize(12);
+            doc.text(`Employee: ${this.db.config.workerName}`, 14, 35);
+            doc.text(`Period: ${this.blYear} - Quarter ${this.blQuarter}`, 14, 42);
+            doc.text(`Rate Applied: ${this.db.config.pctBituach}%`, 14, 49);
+
+            const rows = this.blReportData.months.map(m => [
+                m.name,
+                m.found ? 'Data Present' : 'Missing',
+                this.formatMoney(m.gross)
+            ]);
+
+            rows.push([{content: 'TOTAL GROSS', styles:{fontStyle:'bold'}}, '', {content: this.formatMoney(this.blReportData.totalGross), styles:{fontStyle:'bold'}}]);
+            rows.push([{content: 'PAYMENT DUE', styles:{fontStyle:'bold', fillColor:[220, 255, 220]}}, '', {content: this.formatMoney(this.blReportData.toPay), styles:{fontStyle:'bold', fontSize: 14}}]);
+
+            doc.autoTable({
+                startY: 60,
+                head: [['Month', 'Status', 'Gross Amount']],
+                body: rows
+            });
+
+            window.open(doc.output('bloburl'), '_blank');
+        },
+
+        generateFinalPDF() {
+            if(!this.finalData) return;
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF();
+
+            doc.setFontSize(20);
+            doc.setTextColor(200, 0, 0);
+            doc.text("End of Employment Summary", 105, 20, { align: "center" });
+            
+            doc.setTextColor(0);
+            doc.setFontSize(12);
+            doc.text(`Employee: ${this.db.config.workerName}`, 14, 35);
+            doc.text(`Termination Date: ${this.finalData.date}`, 14, 42);
+            doc.text(`Reason: ${this.finalData.reason.toUpperCase()}`, 14, 49);
+            
+            const sen = this.finalData.seniority;
+            doc.text(`Total Tenure: ${sen.years} Years, ${sen.months} Months, ${sen.days} Days`, 14, 56);
+
+            const summaryRows = [
+                ['Severance Fund (Compensations)', this.formatMoney(this.finalData.severanceTotal)],
+                ['Pension Fund (Gemel)', this.formatMoney(this.finalData.pensionTotal)],
+                ['Unused Leave Encashment', this.formatMoney(this.finalData.leaveValue)],
+                ['Havraa Redemption', this.formatMoney(this.finalData.havraaValue)],
+                [{content: 'TOTAL VALUE', styles:{fontStyle:'bold', fontSize:14}}, {content: this.formatMoney(this.finalData.grandTotal), styles:{fontStyle:'bold', fontSize:14}}]
+            ];
+
+            doc.autoTable({
+                startY: 65,
+                head: [['Item', 'Amount (NIS)']],
+                body: summaryRows
+            });
+
+            doc.addPage();
+            doc.text("Detailed Monthly History", 14, 20);
+            
+            const historyRows = this.sortedHistory.map(row => [
+                row.month,
+                this.formatMoney(row.baseSalary),
+                this.formatMoney(row.grossPay),
+                this.formatMoney(row.netPay),
+                this.formatMoney(row.benefits.pensionBase),
+                row.accruals.leave.toFixed(2),
+                row.usage.leaveTakenTotal
+            ]);
+
+            doc.autoTable({
+                startY: 30,
+                head: [['Month', 'Base', 'Gross', 'Net Pay', 'Pension Acc.', 'Leave Acc.', 'Leave Used']],
+                body: historyRows
+            });
+
+            doc.addPage();
+            doc.text("Events Log: Leave & Holidays", 14, 20);
+            
+            const eventRows = [];
+            this.sortedHistory.forEach(row => {
+                if (row.holidaysInMonth && row.holidaysInMonth.length > 0) {
+                    row.holidaysInMonth.forEach(h => {
+                         eventRows.push([row.month, 'Holiday', `${h.name} (${h.date})`, h.worked ? 'Worked (Extra Pay)' : 'Regular']);
+                    });
+                }
+                if (row.usage.sickIncidents) {
+                    row.usage.sickIncidents.forEach(s => {
+                         eventRows.push([row.month, 'Sick Leave', `Date: ${s.date}`, `${s.days} days`]);
+                    });
+                }
+                if (row.usage.leaveIncidents) {
+                     row.usage.leaveIncidents.forEach(l => {
+                         eventRows.push([row.month, 'Annual Leave', `Date: ${l.date}`, `${l.days} days`]);
+                    });
+                }
+            });
+
+            if(eventRows.length === 0) {
+                doc.text("No special events recorded.", 14, 30);
+            } else {
+                doc.autoTable({
+                    startY: 30,
+                    head: [['Month', 'Type', 'Details', 'Notes']],
+                    body: eventRows
+                });
+            }
+
+            doc.addPage();
+            doc.setFontSize(14);
+            doc.text("Audit: Severance & Pension Calculation", 14, 20);
+            doc.setFontSize(10);
+            const rateTxt = this.terminationReason === 'fired' ? `Dismissal (${this.db.config.pctPensionSeveranceFired}%)` : `Resignation (${this.db.config.pctPensionSeverance}%)`;
+            doc.text(`Basis: ${rateTxt} calculated on historical base salary per month.`, 14, 27);
+
+            const auditRows = [];
+            let runningSev = 0;
+            let runningPen = 0;
+
+            const chronoHistory = [...this.db.history].sort((a,b) => a.month.localeCompare(b.month));
+
+            chronoHistory.forEach(row => {
+               let salaryBasis = 0;
+               const pFactor = row.pensionFactor !== undefined ? row.pensionFactor : (row.pensionEligible ? 1 : 0);
+               
+               if (row.benefits.pensionBase > 0) {
+                   const effectiveRate = (row.rates.pctPensionBase/100) * pFactor;
+                   if (effectiveRate > 0) salaryBasis = row.benefits.pensionBase / effectiveRate;
+               } else if (row.benefits.severance > 0) {
+                   const effectiveRate = (row.rates.pctPensionSeverance/100) * pFactor;
+                   if (effectiveRate > 0) salaryBasis = row.benefits.severance / effectiveRate;
+               } else {
+                   salaryBasis = row.baseSalary;
+               }
+
+               const isEligible = row.pensionEligible || pFactor > 0;
+               const sevRate = this.terminationReason === 'fired' ? this.db.config.pctPensionSeveranceFired : this.db.config.pctPensionSeverance;
+               const penRate = this.db.config.pctPensionBase;
+
+               const sevAmt = (salaryBasis * sevRate / 100) * pFactor;
+               const penAmt = row.benefits.pensionBase; 
+
+               if(isEligible) {
+                   runningSev += sevAmt;
+                   runningPen += penAmt;
+               }
+
+               auditRows.push([
+                   row.month,
+                   pFactor < 1 && pFactor > 0 ? `Partial (${(pFactor*100).toFixed(0)}%)` : (isEligible ? 'Eligible' : 'Wait Period'),
+                   this.formatMoney(salaryBasis),
+                   isEligible ? `${sevRate}%` : '-',
+                   this.formatMoney(sevAmt),
+                   isEligible ? `${penRate}%` : '-',
+                   this.formatMoney(penAmt)
+               ]);
+            });
+
+            auditRows.push([{content: 'TOTAL', styles: {fontStyle: 'bold'}}, '', '', '', {content: this.formatMoney(runningSev), styles: {fontStyle: 'bold'}}, '', {content: this.formatMoney(runningPen), styles: {fontStyle: 'bold'}}]);
+
+            doc.autoTable({
+                startY: 35,
+                head: [['Month', 'Status', 'Basis Salary', 'Sev. Rate', 'Sev. Amount', 'Pen. Rate', 'Pen. Amount']],
+                body: auditRows,
+                theme: 'striped',
+                headStyles: { fillColor: [44, 62, 80] }
+            });
+
+            const finalY = doc.lastAutoTable.finalY + 15;
+            doc.text("Audit: Unused Leave Valuation", 14, finalY);
+            doc.setFontSize(9);
+            doc.text("* Per regulations, annual leave redemption is calculated based on the Last Salary.", 14, finalY + 5);
+            doc.autoTable({
+                startY: finalY + 7,
+                head: [['Days Remaining', 'Calculation', 'Daily Rate', 'Total Value']],
+                body: [[
+                    this.finalData.leaveDays.toFixed(2), 
+                    `Last Salary / ${this.db.config.dailyDivisor}`,
+                    this.formatMoney(this.db.config.baseSalary / this.db.config.dailyDivisor),
+                    this.formatMoney(this.finalData.leaveValue)
+                ]]
+            });
+
+            const finalY2 = doc.lastAutoTable.finalY + 15;
+            doc.setFontSize(14);
+            doc.text("Audit: Havra'a Valuation", 14, finalY2);
+            doc.autoTable({
+                startY: finalY2 + 5,
+                head: [['Days Accumulated', 'Current Rate', 'Total Value']],
+                body: [[
+                    this.finalData.havraaDays.toFixed(2), 
+                    this.formatMoney(this.db.config.rateHavraa),
+                    this.formatMoney(this.finalData.havraaValue)
+                ]]
+            });
+
+            window.open(doc.output('bloburl'), '_blank');
+        }
+    }
+});
+
+app.mount('#app');
+</script>
+</body>
+</html>

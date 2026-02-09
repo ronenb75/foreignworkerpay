@@ -1,0 +1,143 @@
+# Role: Senior Frontend Architect & Legal Compliance Developer
+
+**Objective:** Build a single-file, serverless Payroll Management System (SPA) for Foreign Workers in Israel.
+**Tech Stack:** HTML5, Vue.js 3 (Options API, via CDN), Bootstrap 5 (CDN), FontAwesome (CDN), jsPDF + AutoTable (CDN).
+**Constraint:** The entire application must reside in **one single .html file** containing CSS, HTML, and JS. No external build steps.
+
+---
+
+## 1. Data Architecture & Persistence
+* **State Management:** The app must maintain a central reactive `db` object.
+* **Persistence:**
+    * **In-Memory:** Data exists in memory during the session.
+    * **Save:** Button to download `db` as a `.json` file.
+    * **Load:** Button to upload/parse a `.json` file.
+    * **Dirty Checking:** Track if changes are made (`isDirty`). Warn user (`window.onbeforeunload`) if they try to close without saving.
+* **Data Structure:**
+    ```javascript
+    {
+      config: {
+        workerName: String,
+        startDate: "YYYY-MM-DD",
+        baseSalary: Number,
+        dailyDivisor: Number (Default: 25),
+        freeDayPay: Number, // e.g., 300
+        freeDayIndex: Number, // 0-6 (Sun-Sat)
+        deductHealth: Number,
+        deductFood: Number,
+        deductAccom: Number,
+        rates: {
+          pensionBase: 6.5,
+          severanceResign: 6.0,
+          severanceFired: 8.33,
+          bituachLeumi: 2.0,
+          havraaDaily: 418
+        },
+        // Holiday Manager: Keyed by Year
+        holidayYears: {
+          2025: [{name: String, date: "YYYY-MM-DD"}... (9 items)]
+        },
+        blStartMonth: Number // 1=Jan, etc. (For Quarterly Reports)
+      },
+      history: [
+        // Array of finalized month objects
+      ]
+    }
+    ```
+
+## 2. Module: Setup & Configuration
+* **Worker Details:** Inputs for Name, Start Date, Salaries, and Deductions.
+* **Holiday Management Card:**
+    * Dropdown to select a **Year** (current year default).
+    * Display 9 input rows (Name + Date) for that specific year.
+    * **Feature:** "Copy from Previous Year" button. Copies names from (Year-1) and attempts to shift dates by +1 year.
+    * **Validation:** Prevent running calculations if the selected calculation year does not have 9 defined holidays.
+
+## 3. Module: Monthly Calculator (The Core Logic)
+* **Inputs:** Month Picker (`YYYY-MM`).
+* **Auto-Calc:** Trigger calculation immediately on month selection or data change.
+* **Logic Steps:**
+    1.  **Tenure:** Calculate `tenureMonths`.
+        * *Rule:* Pension & Severance Eligibility begins only after completing 6 months (i.e., **Month 7** onwards).
+    2.  **Base Pay:** Fixed monthly salary.
+    3.  **Daily Rate:** `Base Salary / dailyDivisor`.
+    4.  **Rest Days:** Count occurrences of `freeDayIndex` in the month.
+        * *Pay:* `Count * freeDayPay`.
+    5.  **Holidays:**
+        * Check if any configured holiday falls in this month.
+        * Display Checkbox: "Worked on [Holiday Name]?"
+        * *Pay Logic if Worked:* The Base Salary covers 100%. The worker is entitled to `freeDayPay`.
+        * *Calculation:* Add `(freeDayPay - DailyRate)` to the total to avoid double counting the base portion.
+        * *Exception:* If a Holiday falls on a Rest Day, do not pay double.
+    6.  **Sick Leave (The 0-50-100 Rule):**
+        * **UI:** Dynamic list of "Incidents" (Start Date, Duration in Days).
+        * **Logic per incident:**
+            * Day 1: 0% pay.
+            * Day 2-3: 50% pay.
+            * Day 4+: 100% pay.
+        * **Calculation:** Calculate the "Value Lost" (e.g., Day 1 loses 1 full daily rate). Deduct this loss from the Base Salary.
+        * **Accrual:** +1.5 days per month (Max cap 90).
+    7.  **Annual Leave:**
+        * **UI:** Dynamic list of "Leave Taken" (Date, Duration).
+        * **Logic:** Leave is paid as normal work days (included in Base). Just track and deduct the *days* from the balance.
+        * **Accrual Table:**
+            * Yr 1-5: 14 days/yr
+            * Yr 6: 16, Yr 7: 18, Yr 8: 19, Yr 9: 20... up to Yr 13+: 24.
+    8.  **Havra'a:**
+        * Eligibility: Starts Month 13.
+        * Accrual Table: Yr 1: 5d, Yr 2-3: 6d, Yr 4-10: 7d... etc.
+    9.  **Deductions:** Subtract fixed Health, Food, Accom.
+    10. **Employer Contributions (Shadow Calculation):**
+        * Bituach Leumi: `% * Gross`.
+        * Pension/Severance: `% * Base` (Only if Eligible).
+
+## 4. Module: History & Auditing
+* **Display:** Table of saved months.
+* **Edit Mode:**
+    * Button: "Edit".
+    * Action: Loads the saved month data back into the Calculator tab. **Crucial:** Must restore the specific Sick/Leave incident arrays and Holiday "Worked" checkbox states.
+    * Save Behavior: If editing an existing month, update the record and append a string to a `changeLog` array (e.g., "Updated [Date]: Net changed X -> Y").
+* **Logs:** Button to view the `changeLog` in a modal.
+* **PDF:** Button to reprint the Monthly Payslip.
+
+## 5. Module: Bituach Leumi (Quarterly)
+* **UI:** Select Year and Quarter (Q1-Q4).
+* **Logic:**
+    * Identify the 3 months based on `blStartMonth`.
+    * Sum the Gross Pay for those months from `db.history`.
+    * Calculate payment: `Total Gross * Rate`.
+* **Report:** Generate a simple PDF summary.
+
+## 6. Module: Termination (End of Employment)
+* **UI:** Select End Date and Reason (Resigned vs. Fired).
+* **Calculations:**
+    1.  **Severance:**
+        * Iterate through history.
+        * For every month where `pensionEligible == true`, calculate contribution: `Base Salary * (Rate / 100)`.
+        * *Rate:* Use 6% if Resigned, 8.33% if Fired.
+    2.  **Leave Redemption:** `Remaining Days * (Current Base Salary / 25)`.
+    3.  **Havra'a Redemption:** `Remaining Days * Current Havra'a Rate`.
+    4.  **Pension Fund:** Sum of historical Pension contributions.
+
+## 7. Reporting & Output (PDFs)
+**General Rule:** All PDFs must open in a **new browser tab** (`window.open(doc.output('bloburl'))`), not download immediately.
+
+### A. Monthly Payslip
+* Header: Worker Name, Month.
+* Table 1 (Earnings): Base, Rest Days, Holidays (Detailed lines), Sick Pay (Detailed lines).
+* Table 2 (Deductions): Fixed deductions, Unpaid leave deductions.
+* **Footer Box:** Tracking table showing Opening Balance, Accrued, Used, and Closing Balance for Sick and Leave days.
+
+### B. Termination Report (Multi-Page)
+* **Page 1 (Summary):** Big numbers. Total Severance, Pension, Leave Cashout, Havra'a Cashout. Total Check.
+* **Page 2 (History):** Table of every month worked (Base, Gross, Net, Pension Accrued).
+* **Page 3 (Events Log):** A chronological list of every specific date taken for Sick Leave, Annual Leave, and worked Holidays.
+* **Page 4 (Audit):** A detailed table showing the Severance Calculation.
+    * Cols: Month | Status (Eligible/Wait) | Basis Salary | Rate Used | Amount.
+    * Prove exactly how the total was reached.
+
+## 8. Technical Constraints
+* Use `v-cloak` to prevent flicker.
+* Handle floating point math (rounding to 2 decimals) for display.
+* Ensure no syntax errors in `jspdf` generation (watch out for mismatched brackets in `autoTable`).
+* **Design:** Professional, clean, using Bootstrap cards and tabs.
